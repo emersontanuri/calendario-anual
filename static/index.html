@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calendário anual</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f6f7f9; --text: #1a1d21; --muted: #6b7280;
+    --border: #e2e5ea; --weekend: #eef1f5; --today: #2563eb; --accent: #2563eb;
+    --danger: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171b; --surface: #1d2127; --text: #e8eaed; --muted: #9aa3af;
+      --border: #2c313a; --weekend: #20242c; --today: #60a5fa; --accent: #60a5fa;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+  h1 { font-size: 20px; margin: 0 8px 0 0; }
+  .spacer { flex: 1; }
+  button {
+    font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--danger); }
+  .group { display: inline-flex; gap: 4px; align-items: center; }
+  #filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  #filters:empty { display: none; }
+  .chip { border-radius: 999px; font-size: 13px; padding: 3px 10px; }
+
+  /* Tabela anual: 12 meses (linhas) x dias 1-31 (colunas) */
+  #grid { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .row {
+    display: grid;
+    grid-template-columns: 96px repeat(31, minmax(0, 1fr));
+  }
+  .row + .row { border-top: 1px solid var(--border); }
+  .head-cell, .month-label, .day {
+    border-left: 1px solid var(--border); padding: 3px 2px; min-height: 44px;
+  }
+  .head-cell:first-child, .month-label { border-left: none; }
+  .head-cell {
+    min-height: 0; text-align: center; font-size: 11px; color: var(--muted);
+    background: var(--surface); padding: 4px 0;
+  }
+  .month-label {
+    background: var(--surface); font-weight: 600; font-size: 13px;
+    display: flex; flex-direction: column; justify-content: center; padding-left: 10px;
+  }
+  .month-label small { color: var(--muted); font-weight: 400; }
+  .day { cursor: pointer; position: relative; font-size: 11px; line-height: 1.25; }
+  .day:hover { outline: 2px solid var(--muted); outline-offset: -2px; }
+  .day .num { font-weight: 600; }
+  .day .wd { color: var(--muted); margin-left: 2px; }
+  .day .emoji { display: block; font-size: 15px; line-height: 1.2; }
+  .day.weekend { background: var(--weekend); }
+  .day.today { outline: 2px solid var(--today); outline-offset: -2px; }
+  .day.today .num { color: var(--today); }
+  .day.invalid {
+    cursor: default;
+    background: repeating-linear-gradient(45deg, transparent 0 5px, var(--border) 5px 6px);
+  }
+  .day.invalid:hover { outline: none; }
+  .day.dim { opacity: .35; }
+
+  /* Celular: cada mês em duas meias-linhas (1-16 e 17-31), sem rolagem lateral */
+  @media (max-width: 760px) {
+    body { padding: 8px; }
+    .row.head { display: none; }
+    .row { grid-template-columns: repeat(16, minmax(0, 1fr)); }
+    .month-label {
+      grid-column: 1 / -1; flex-direction: row; gap: 6px; align-items: baseline;
+      min-height: 0; padding: 6px 10px;
+    }
+    .day { min-height: 40px; border-top: 1px solid var(--border); }
+    .day .emoji { font-size: 13px; }
+  }
+
+  dialog {
+    border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+    color: var(--text); max-width: min(480px, 94vw); width: 480px; padding: 20px;
+  }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  dialog h2 { margin: 0 0 12px; font-size: 17px; }
+  .event-item {
+    display: flex; align-items: center; gap: 8px; padding: 8px 0;
+    border-top: 1px solid var(--border);
+  }
+  .event-item .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .event-item .info { flex: 1; min-width: 0; }
+  .event-item .meta { color: var(--muted); font-size: 12px; }
+  form label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 3px; }
+  form input, form select, form textarea {
+    width: 100%; font: inherit; font-size: 14px; padding: 7px 9px;
+    border: 1px solid var(--border); border-radius: 8px;
+    background: var(--bg); color: var(--text);
+  }
+  form .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  form input[type="color"] { padding: 2px; height: 36px; }
+  .dialog-actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  #status { color: var(--muted); font-size: 13px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Calendário anual</h1>
+  <span class="group">
+    <button id="mode-next12">Próximos 12 meses</button>
+    <button id="mode-year">Ano civil</button>
+  </span>
+  <span class="group" id="year-nav">
+    <button id="year-prev" title="Ano anterior">‹</button>
+    <strong id="year-label"></strong>
+    <button id="year-next" title="Próximo ano">›</button>
+  </span>
+  <button id="today-btn">Hoje</button>
+  <span class="spacer"></span>
+  <button id="new-btn" class="primary">+ Novo evento</button>
+</header>
+
+<div id="filters"></div>
+<div id="grid"></div>
+<p id="status"></p>
+
+<dialog id="day-dialog">
+  <h2 id="day-title"></h2>
+  <div id="day-events"></div>
+  <div class="dialog-actions">
+    <button id="day-add" class="primary">+ Adicionar neste dia</button>
+    <span class="spacer"></span>
+    <button id="day-close">Fechar</button>
+  </div>
+</dialog>
+
+<dialog id="form-dialog">
+  <h2 id="form-title">Novo evento</h2>
+  <form id="event-form" method="dialog">
+    <label for="f-title">Título *</label>
+    <input id="f-title" required maxlength="200" autocomplete="off">
+    <div class="cols">
+      <div>
+        <label for="f-start">Início *</label>
+        <input id="f-start" type="date" required>
+      </div>
+      <div>
+        <label for="f-end">Fim</label>
+        <input id="f-end" type="date">
+      </div>
+    </div>
+    <div class="cols">
+      <div>
+        <label for="f-category">Categoria</label>
+        <input id="f-category" list="category-list" maxlength="50" placeholder="geral">
+        <datalist id="category-list"></datalist>
+      </div>
+      <div>
+        <label for="f-recurrence">Recorrência</label>
+        <select id="f-recurrence">
+          <option value="none">Nenhuma</option>
+          <option value="monthly">Mensal (mesmo dia)</option>
+          <option value="yearly">Anual (mesmo dia/mês)</option>
+        </select>
+      </div>
+    </div>
+    <div class="cols">
+      <div>
+        <label for="f-color">Cor</label>
+        <input id="f-color" type="color" value="#3b82f6">
+      </div>
+      <div>
+        <label for="f-emoji">Emoji</label>
+        <input id="f-emoji" maxlength="16" placeholder="🎂" autocomplete="off">
+      </div>
+    </div>
+    <label for="f-notes">Notas</label>
+    <textarea id="f-notes" rows="3" maxlength="2000"></textarea>
+    <p class="hint" id="form-hint"></p>
+    <div class="dialog-actions">
+      <button type="submit" class="primary">Salvar</button>
+      <button type="button" id="form-delete" class="danger" hidden>Excluir</button>
+      <span class="spacer"></span>
+      <button type="button" id="form-cancel">Cancelar</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+const MONTHS = ["janeiro","fevereiro","março","abril","maio","junho","julho",
+                "agosto","setembro","outubro","novembro","dezembro"];
+const WEEKDAY = ["D","S","T","Q","Q","S","S"]; // dom..sáb
+
+const state = {
+  mode: "next12",               // "next12" | "year"
+  year: new Date().getFullYear(),
+  category: null,               // filtro; null = todas
+  occurrences: [],
+  categories: [],
+  editingId: null,
+  selectedDay: null,
+};
+
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, "0");
+const fmt = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+const esc = (s) => String(s).replace(/[&<>"']/g,
+  (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function visibleMonths() {
+  const months = [];
+  if (state.mode === "year") {
+    for (let m = 1; m <= 12; m++) months.push({year: state.year, month: m});
+  } else {
+    const now = new Date();
+    let y = now.getFullYear(), m = now.getMonth() + 1;
+    for (let i = 0; i < 12; i++) {
+      months.push({year: y, month: m});
+      m++; if (m > 12) { m = 1; y++; }
+    }
+  }
+  return months;
+}
+
+async function load() {
+  const months = visibleMonths();
+  const first = months[0], last = months[months.length - 1];
+  const lastDay = new Date(last.year, last.month, 0).getDate();
+  const from = fmt(first.year, first.month, 1);
+  const to = fmt(last.year, last.month, lastDay);
+  try {
+    const [evRes, catRes] = await Promise.all([
+      fetch(`/api/events?from=${from}&to=${to}`),
+      fetch("/api/categories"),
+    ]);
+    if (!evRes.ok) throw new Error("falha ao carregar eventos");
+    state.occurrences = (await evRes.json()).events;
+    state.categories = (await catRes.json()).categories;
+    $("status").textContent = "";
+  } catch (err) {
+    $("status").textContent = "Erro: " + err.message;
+    state.occurrences = [];
+  }
+  render();
+}
+
+function eventsByDay() {
+  const map = new Map();
+  for (const occ of state.occurrences) {
+    let [y, m, d] = occ.start_date.split("-").map(Number);
+    const end = occ.end_date;
+    let guard = 0;
+    while (fmt(y, m, d) <= end && guard++ < 400) {
+      const key = fmt(y, m, d);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(occ);
+      const next = new Date(y, m - 1, d + 1);
+      y = next.getFullYear(); m = next.getMonth() + 1; d = next.getDate();
+    }
+  }
+  return map;
+}
+
+function render() {
+  $("mode-next12").classList.toggle("active", state.mode === "next12");
+  $("mode-year").classList.toggle("active", state.mode === "year");
+  $("year-nav").style.visibility = state.mode === "year" ? "visible" : "hidden";
+  $("year-label").textContent = state.year;
+
+  // Filtros por categoria
+  const filters = $("filters");
+  filters.innerHTML = "";
+  if (state.categories.length > 1) {
+    const all = document.createElement("button");
+    all.className = "chip" + (state.category === null ? " active" : "");
+    all.textContent = "Todas";
+    all.onclick = () => { state.category = null; render(); };
+    filters.appendChild(all);
+    for (const cat of state.categories) {
+      const chip = document.createElement("button");
+      chip.className = "chip" + (state.category === cat ? " active" : "");
+      chip.textContent = cat;
+      chip.onclick = () => { state.category = cat; render(); };
+      filters.appendChild(chip);
+    }
+  }
+  $("category-list").innerHTML =
+    state.categories.map((c) => `<option value="${esc(c)}">`).join("");
+
+  const byDay = eventsByDay();
+  const today = new Date();
+  const todayStr = fmt(today.getFullYear(), today.getMonth() + 1, today.getDate());
+
+  let html = '<div class="row head"><div class="head-cell"></div>';
+  for (let d = 1; d <= 31; d++) html += `<div class="head-cell">${d}</div>`;
+  html += "</div>";
+
+  for (const {year, month} of visibleMonths()) {
+    const daysInMonth = new Date(year, month, 0).getDate();
+    html += `<div class="row"><div class="month-label">${MONTHS[month - 1]}<small>${year}</small></div>`;
+    for (let d = 1; d <= 31; d++) {
+      if (d > daysInMonth) {
+        html += '<div class="day invalid"></div>';
+        continue;
+      }
+      const dateStr = fmt(year, month, d);
+      const weekday = new Date(year, month - 1, d).getDay();
+      const dayEvents = byDay.get(dateStr) || [];
+      const visible = state.category
+        ? dayEvents.filter((e) => e.category === state.category)
+        : dayEvents;
+      const classes = ["day"];
+      if (weekday === 0 || weekday === 6) classes.push("weekend");
+      if (dateStr === todayStr) classes.push("today");
+      if (state.category && dayEvents.length && !visible.length) classes.push("dim");
+      let style = "";
+      let emoji = "";
+      if (visible.length) {
+        style = ` style="background:${visible[0].color}33"`;
+        const starting = visible.find((e) => e.start_date === dateStr) || visible[0];
+        emoji = starting.emoji || "•";
+      }
+      const tooltip = dayEvents.map((e) => e.title).join("\n");
+      html += `<div class="${classes.join(" ")}" data-date="${dateStr}"${style}` +
+        (tooltip ? ` title="${esc(tooltip)}"` : "") +
+        `><span class="num">${d}</span><span class="wd">${WEEKDAY[weekday]}</span>` +
+        (emoji ? `<span class="emoji">${esc(emoji)}</span>` : "") +
+        "</div>";
+    }
+    html += "</div>";
+  }
+  $("grid").innerHTML = html;
+  for (const cell of document.querySelectorAll(".day[data-date]")) {
+    cell.onclick = () => openDay(cell.dataset.date);
+  }
+}
+
+// --- Diálogo do dia -------------------------------------------------------
+function openDay(dateStr) {
+  state.selectedDay = dateStr;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  $("day-title").textContent = `${d} de ${MONTHS[m - 1]} de ${y}`;
+  const dayEvents = (eventsByDay().get(dateStr) || []);
+  const box = $("day-events");
+  if (!dayEvents.length) {
+    box.innerHTML = '<p class="hint">Nenhum evento neste dia.</p>';
+  } else {
+    box.innerHTML = dayEvents.map((e) => `
+      <div class="event-item">
+        <span class="dot" style="background:${esc(e.color)}"></span>
+        <div class="info">
+          <div>${e.emoji ? esc(e.emoji) + " " : ""}${esc(e.title)}</div>
+          <div class="meta">${esc(e.category)} · ${e.start_date}` +
+            (e.end_date !== e.start_date ? ` → ${e.end_date}` : "") +
+            (e.recurrence !== "none"
+              ? ` · ${e.recurrence === "monthly" ? "mensal" : "anual"}` : "") +
+          `</div>
+          ${e.notes ? `<div class="meta">${esc(e.notes)}</div>` : ""}
+        </div>
+        <button data-edit="${e.id}">Editar</button>
+        <button data-delete="${e.id}" class="danger">Excluir</button>
+      </div>`).join("");
+    for (const btn of box.querySelectorAll("[data-edit]")) {
+      btn.onclick = () => { $("day-dialog").close(); openForm(Number(btn.dataset.edit)); };
+    }
+    for (const btn of box.querySelectorAll("[data-delete]")) {
+      btn.onclick = async () => {
+        if (!confirm("Excluir este evento? Se for recorrente, a série inteira será excluída.")) return;
+        await fetch(`/api/events/${btn.dataset.delete}`, {method: "DELETE"});
+        $("day-dialog").close();
+        load();
+      };
+    }
+  }
+  $("day-dialog").showModal();
+}
+
+// --- Formulário -----------------------------------------------------------
+async function openForm(eventId, presetDate) {
+  state.editingId = eventId || null;
+  const form = $("event-form");
+  form.reset();
+  $("f-color").value = "#3b82f6";
+  $("form-delete").hidden = !eventId;
+  $("form-hint").textContent = "";
+  if (eventId) {
+    const res = await fetch(`/api/events/${eventId}`);
+    if (!res.ok) { alert("Evento não encontrado."); return; }
+    const e = await res.json();
+    $("form-title").textContent = "Editar evento";
+    $("f-title").value = e.title;
+    $("f-start").value = e.start_date;
+    $("f-end").value = e.end_date;
+    $("f-category").value = e.category;
+    $("f-color").value = e.color;
+    $("f-emoji").value = e.emoji;
+    $("f-notes").value = e.notes;
+    $("f-recurrence").value = e.recurrence;
+    if (e.recurrence !== "none") {
+      $("form-hint").textContent =
+        "Este evento é recorrente: editar ou excluir afeta a série inteira.";
+    }
+  } else {
+    $("form-title").textContent = "Novo evento";
+    const date = presetDate || fmt(new Date().getFullYear(),
+      new Date().getMonth() + 1, new Date().getDate());
+    $("f-start").value = date;
+    $("f-end").value = date;
+  }
+  $("form-dialog").showModal();
+  $("f-title").focus();
+}
+
+$("event-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const payload = {
+    title: $("f-title").value.trim(),
+    start_date: $("f-start").value,
+    end_date: $("f-end").value || $("f-start").value,
+    category: $("f-category").value.trim() || "geral",
+    color: $("f-color").value,
+    emoji: $("f-emoji").value.trim(),
+    notes: $("f-notes").value,
+    recurrence: $("f-recurrence").value,
+  };
+  const url = state.editingId ? `/api/events/${state.editingId}` : "/api/events";
+  const res = await fetch(url, {
+    method: state.editingId ? "PUT" : "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    alert("Erro: " + (data.error || res.status));
+    return;
+  }
+  $("form-dialog").close();
+  load();
+});
+
+$("form-delete").onclick = async () => {
+  if (!state.editingId) return;
+  if (!confirm("Excluir este evento? Se for recorrente, a série inteira será excluída.")) return;
+  await fetch(`/api/events/${state.editingId}`, {method: "DELETE"});
+  $("form-dialog").close();
+  load();
+};
+$("form-cancel").onclick = () => $("form-dialog").close();
+$("day-close").onclick = () => $("day-dialog").close();
+$("day-add").onclick = () => { $("day-dialog").close(); openForm(null, state.selectedDay); };
+$("new-btn").onclick = () => openForm(null);
+
+$("mode-next12").onclick = () => { state.mode = "next12"; load(); };
+$("mode-year").onclick = () => { state.mode = "year"; load(); };
+$("year-prev").onclick = () => { state.year--; load(); };
+$("year-next").onclick = () => { state.year++; load(); };
+$("today-btn").onclick = () => {
+  state.mode = "next12";
+  state.year = new Date().getFullYear();
+  load();
+};
+
+load();
+</script>
+</body>
+</html>
